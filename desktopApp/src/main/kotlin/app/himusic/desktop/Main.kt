@@ -26,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.History
@@ -225,6 +226,9 @@ private fun HiMusicDesktopApp(
     val scope = rememberCoroutineScope()
     var activeTab by remember { mutableStateOf(DesktopTab.Home) }
     var showLyrics by remember { mutableStateOf(false) }
+    var showNowPlaying by remember { mutableStateOf(false) }
+    val shuffleEnabled by playerController.shuffleEnabled.collectAsState()
+    val repeatEnabled by playerController.repeatEnabled.collectAsState()
 
     var discoverPage by remember { mutableStateOf<Innertube.DiscoverPage?>(null) }
     var discoverLoading by remember { mutableStateOf(true) }
@@ -286,7 +290,7 @@ private fun HiMusicDesktopApp(
                     album = song.album?.name,
                     durationText = song.durationText,
                     thumbnailUrl = song.thumbnail?.url
-                )
+                ).withFallbackArtwork()
             }
             if (result == null || result.isFailure) {
                 searchError = result?.exceptionOrNull()?.message ?: "Search failed"
@@ -298,216 +302,262 @@ private fun HiMusicDesktopApp(
     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                NavigationRail(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    header = {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.padding(vertical = 12.dp)
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                modifier = Modifier.size(42.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.MusicNote,
-                                        contentDescription = "HiMusic",
-                                        tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                }
+                if (showNowPlaying && playbackState.currentTrack != null) {
+                    NowPlayingView(
+                        state = playbackState,
+                        shuffleEnabled = shuffleEnabled,
+                        repeatEnabled = repeatEnabled,
+                        isFavorite = favorites.any { it.id == playbackState.currentTrack?.id },
+                        showLyrics = showLyrics,
+                        onBack = { showNowPlaying = false },
+                        onToggleFavorite = {
+                            playbackState.currentTrack?.let { track ->
+                                scope.launch { libraryRepository.toggleFavorite(track) }
                             }
-                        }
-                    }
-                ) {
-                    DesktopTab.entries.forEach { tab ->
-                        NavigationRailItem(
-                            selected = activeTab == tab,
-                            onClick = { activeTab = tab },
-                            icon = { Icon(tab.icon, contentDescription = tab.label) },
-                            label = { Text(tab.label) }
+                        },
+                        onToggleShuffle = { playerController.toggleQueueMode(QueueModeToggle.Shuffle) },
+                        onToggleRepeat = { playerController.toggleQueueMode(QueueModeToggle.Repeat) },
+                        onTogglePlayPause = { playerController.togglePlayPause() },
+                        onPrevious = { playerController.previous() },
+                        onNext = { playerController.next() },
+                        onSeek = { playerController.seekTo(it) },
+                        onToggleLyrics = { showLyrics = !showLyrics },
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (showLyrics) {
+                        LyricsSidePanel(
+                            track = playbackState.currentTrack,
+                            loading = lyricsLoading,
+                            lyrics = lyricsText
                         )
                     }
-
-                    Spacer(Modifier.weight(1f))
-
-                    IconButton(onClick = onToggleTheme, modifier = Modifier.padding(bottom = 12.dp)) {
-                        Icon(
-                            imageVector = if (isDark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                            contentDescription = "Toggle theme"
-                        )
-                    }
-                }
-
-                // Main Content
-                Box(modifier = Modifier.weight(1f).fillMaxHeight().padding(20.dp)) {
-                    when (activeTab) {
-                        DesktopTab.Home -> HomeDiscoverView(
-                            discoverPage = discoverPage,
-                            loading = discoverLoading,
-                            onOpenAlbumOrMood = { browseId, params ->
-                                scope.launch {
-                                    val page = withContext(Dispatchers.IO) {
-                                        Innertube.playlistPage(
-                                            BrowseBody(browseId = browseId, params = params)
-                                        )?.getOrNull()
-                                    }
-                                    val tracks = page?.songsPage?.items.orEmpty().map { song ->
-                                        PlaybackTrack(
-                                            id = song.key,
-                                            title = song.info?.name.orEmpty().ifBlank { song.key },
-                                            artist = song.authors?.joinToString(", ") { it.name.orEmpty() },
-                                            album = song.album?.name,
-                                            durationText = song.durationText,
-                                            thumbnailUrl = song.thumbnail?.url
+                } else {
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        header = {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(vertical = 12.dp)
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    modifier = Modifier.size(42.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.MusicNote,
+                                            contentDescription = "HiMusic",
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer
                                         )
                                     }
-                                    if (tracks.isNotEmpty()) {
-                                        playerController.playQueue(tracks, 0)
+                                }
+                            }
+                        }
+                    ) {
+                        DesktopTab.entries.forEach { tab ->
+                            NavigationRailItem(
+                                selected = activeTab == tab,
+                                onClick = { activeTab = tab },
+                                icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                label = { Text(tab.label) }
+                            )
+                        }
+
+                        Spacer(Modifier.weight(1f))
+
+                        IconButton(onClick = onToggleTheme, modifier = Modifier.padding(bottom = 12.dp)) {
+                            Icon(
+                                imageVector = if (isDark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                                contentDescription = "Toggle theme"
+                            )
+                        }
+                    }
+
+                    // Main Content
+                    Box(modifier = Modifier.weight(1f).fillMaxHeight().padding(20.dp)) {
+                        when (activeTab) {
+                            DesktopTab.Home -> HomeDiscoverView(
+                                discoverPage = discoverPage,
+                                loading = discoverLoading,
+                                onOpenAlbumOrMood = { browseId, params ->
+                                    scope.launch {
+                                        val page = withContext(Dispatchers.IO) {
+                                            Innertube.playlistPage(
+                                                BrowseBody(browseId = browseId, params = params)
+                                            )?.getOrNull()
+                                        }
+                                        val tracks = page?.songsPage?.items.orEmpty().map { song ->
+                                            PlaybackTrack(
+                                                id = song.key,
+                                                title = song.info?.name.orEmpty().ifBlank { song.key },
+                                                artist = song.authors?.joinToString(", ") { it.name.orEmpty() },
+                                                album = song.album?.name,
+                                                durationText = song.durationText,
+                                                thumbnailUrl = song.thumbnail?.url
+                                            ).withFallbackArtwork()
+                                        }
+                                        if (tracks.isNotEmpty()) {
+                                            playerController.playQueue(tracks, 0)
+                                        }
                                     }
                                 }
-                            }
-                        )
+                            )
 
-                        DesktopTab.Search -> Column(modifier = Modifier.fillMaxSize()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                OutlinedTextField(
-                                    value = query,
-                                    onValueChange = { query = it },
-                                    placeholder = { Text("Search songs, artists, or albums...") },
-                                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(28.dp),
-                                    modifier = Modifier.weight(1f)
-                                )
-                                FilledTonalButton(
-                                    onClick = ::performSearch,
-                                    enabled = !searching,
-                                    modifier = Modifier.height(52.dp)
+                            DesktopTab.Search -> Column(modifier = Modifier.fillMaxSize()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    Text("Search")
+                                    OutlinedTextField(
+                                        value = query,
+                                        onValueChange = { query = it },
+                                        placeholder = { Text("Search songs, artists, or albums...") },
+                                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(28.dp),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    FilledTonalButton(
+                                        onClick = ::performSearch,
+                                        enabled = !searching,
+                                        modifier = Modifier.height(52.dp)
+                                    ) {
+                                        Text("Search")
+                                    }
                                 }
-                            }
 
-                            Spacer(Modifier.height(16.dp))
+                                Spacer(Modifier.height(16.dp))
 
-                            when {
-                                searching -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator()
-                                }
-                                searchError != null -> Text(
-                                    text = searchError.orEmpty(),
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                                searchResults.isEmpty() -> Box(
-                                    Modifier.fillMaxSize(),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = "Search YouTube Music to start listening",
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                when {
+                                    searching -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        CircularProgressIndicator()
+                                    }
+                                    searchError != null -> Text(
+                                        text = searchError.orEmpty(),
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                    searchResults.isEmpty() -> Box(
+                                        Modifier.fillMaxSize(),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "Search YouTube Music to start listening",
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    else -> TrackList(
+                                        tracks = searchResults,
+                                        currentTrackId = playbackState.currentTrack?.id,
+                                        favorites = favorites,
+                                        onPlay = { index -> playerController.playQueue(searchResults, index) },
+                                        onToggleFavorite = { track ->
+                                            scope.launch { libraryRepository.toggleFavorite(track) }
+                                        }
                                     )
                                 }
-                                else -> TrackList(
-                                    tracks = searchResults,
-                                    currentTrackId = playbackState.currentTrack?.id,
-                                    favorites = favorites,
-                                    onPlay = { index -> playerController.playQueue(searchResults, index) },
-                                    onToggleFavorite = { track ->
-                                        scope.launch { libraryRepository.toggleFavorite(track) }
-                                    }
-                                )
                             }
-                        }
 
-                        DesktopTab.Favorites -> TrackListSection(
-                            title = "Favorites",
-                            emptyMessage = "No favorite tracks yet",
-                            tracks = favorites,
-                            currentTrackId = playbackState.currentTrack?.id,
-                            favorites = favorites,
-                            onPlay = { index -> playerController.playQueue(favorites, index) },
-                            onToggleFavorite = { track ->
-                                scope.launch { libraryRepository.toggleFavorite(track) }
-                            }
-                        )
-
-                        DesktopTab.Recent -> TrackListSection(
-                            title = "Recently Played",
-                            emptyMessage = "No recently played tracks yet",
-                            tracks = recent,
-                            currentTrackId = playbackState.currentTrack?.id,
-                            favorites = favorites,
-                            onPlay = { index -> playerController.playQueue(recent, index) },
-                            onToggleFavorite = { track ->
-                                scope.launch { libraryRepository.toggleFavorite(track) }
-                            }
-                        )
-
-                        DesktopTab.Queue -> TrackListSection(
-                            title = "Up Next Queue",
-                            emptyMessage = "Queue is empty",
-                            tracks = playbackState.queue,
-                            currentTrackId = playbackState.currentTrack?.id,
-                            favorites = favorites,
-                            onPlay = { index -> playerController.playQueue(playbackState.queue, index) },
-                            onToggleFavorite = { track ->
-                                scope.launch { libraryRepository.toggleFavorite(track) }
-                            }
-                        )
-                    }
-                }
-
-                // Optional Lyrics Side Panel
-                if (showLyrics) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 2.dp,
-                        modifier = Modifier.width(320.dp).fillMaxHeight()
-                    ) {
-                        Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-                            Text(
-                                text = "Lyrics",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            when {
-                                playbackState.currentTrack == null -> Text(
-                                    "Play a song to view lyrics",
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                lyricsLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator()
+                            DesktopTab.Favorites -> TrackListSection(
+                                title = "Favorites",
+                                emptyMessage = "No favorite tracks yet",
+                                tracks = favorites,
+                                currentTrackId = playbackState.currentTrack?.id,
+                                favorites = favorites,
+                                onPlay = { index -> playerController.playQueue(favorites, index) },
+                                onToggleFavorite = { track ->
+                                    scope.launch { libraryRepository.toggleFavorite(track) }
                                 }
-                                else -> Text(
-                                    text = lyricsText.orEmpty(),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.verticalScroll(rememberScrollState())
-                                )
-                            }
+                            )
+
+                            DesktopTab.Recent -> TrackListSection(
+                                title = "Recently Played",
+                                emptyMessage = "No recently played tracks yet",
+                                tracks = recent,
+                                currentTrackId = playbackState.currentTrack?.id,
+                                favorites = favorites,
+                                onPlay = { index -> playerController.playQueue(recent, index) },
+                                onToggleFavorite = { track ->
+                                    scope.launch { libraryRepository.toggleFavorite(track) }
+                                }
+                            )
+
+                            DesktopTab.Queue -> TrackListSection(
+                                title = "Up Next Queue",
+                                emptyMessage = "Queue is empty",
+                                tracks = playbackState.queue,
+                                currentTrackId = playbackState.currentTrack?.id,
+                                favorites = favorites,
+                                onPlay = { index -> playerController.playQueue(playbackState.queue, index) },
+                                onToggleFavorite = { track ->
+                                    scope.launch { libraryRepository.toggleFavorite(track) }
+                                }
+                            )
                         }
+                    }
+
+                    if (showLyrics) {
+                        LyricsSidePanel(
+                            track = playbackState.currentTrack,
+                            loading = lyricsLoading,
+                            lyrics = lyricsText
+                        )
                     }
                 }
             }
 
-            HorizontalDivider()
+            if (!showNowPlaying || playbackState.currentTrack == null) {
+                HorizontalDivider()
 
-            MaterialPlayerBar(
-                state = playbackState,
-                showLyrics = showLyrics,
-                onToggleLyrics = { showLyrics = !showLyrics },
-                onTogglePlayPause = { playerController.togglePlayPause() },
-                onPrevious = { playerController.previous() },
-                onNext = { playerController.next() },
-                onSeek = { playerController.seekTo(it) }
+                MaterialPlayerBar(
+                    state = playbackState,
+                    showLyrics = showLyrics,
+                    onToggleLyrics = { showLyrics = !showLyrics },
+                    onOpenNowPlaying = { showNowPlaying = true },
+                    onTogglePlayPause = { playerController.togglePlayPause() },
+                    onPrevious = { playerController.previous() },
+                    onNext = { playerController.next() },
+                    onSeek = { playerController.seekTo(it) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LyricsSidePanel(
+    track: PlaybackTrack?,
+    loading: Boolean,
+    lyrics: String?
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp,
+        modifier = Modifier.width(320.dp).fillMaxHeight()
+    ) {
+        Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+            Text(
+                text = "Lyrics",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
             )
+            Spacer(Modifier.height(12.dp))
+            when {
+                track == null -> Text(
+                    "Play a song to view lyrics",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+                else -> Text(
+                    text = lyrics.orEmpty(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                )
+            }
         }
     }
 }
@@ -721,6 +771,7 @@ private fun MaterialPlayerBar(
     state: PlaybackState,
     showLyrics: Boolean,
     onToggleLyrics: () -> Unit,
+    onOpenNowPlaying: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
@@ -746,7 +797,9 @@ private fun MaterialPlayerBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(enabled = state.currentTrack != null, onClick = onOpenNowPlaying),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -777,6 +830,7 @@ private fun MaterialPlayerBar(
                             )
                         }
                     }
+                    MusicVisualizer(isPlaying = state.isPlaying)
                 }
 
                 Row(
@@ -810,12 +864,27 @@ private fun MaterialPlayerBar(
                 }
 
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                    IconButton(onClick = onToggleLyrics) {
-                        Icon(
-                            imageVector = Icons.Rounded.Lyrics,
-                            contentDescription = "Lyrics",
-                            tint = if (showLyrics) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = onOpenNowPlaying,
+                            enabled = state.currentTrack != null
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ExpandLess,
+                                contentDescription = "Open now playing"
+                            )
+                        }
+                        IconButton(onClick = onToggleLyrics) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lyrics,
+                                contentDescription = "Lyrics",
+                                tint = if (showLyrics) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -848,7 +917,14 @@ private fun MaterialPlayerBar(
     }
 }
 
-private fun formatMs(ms: Long): String {
+private fun PlaybackTrack.withFallbackArtwork(): PlaybackTrack =
+    if (thumbnailUrl.isNullOrBlank()) {
+        copy(thumbnailUrl = "https://i.ytimg.com/vi/$id/hqdefault.jpg")
+    } else {
+        this
+    }
+
+internal fun formatMs(ms: Long): String {
     val totalSeconds = (ms / 1000L).coerceAtLeast(0L)
     val minutes = totalSeconds / 60L
     val seconds = totalSeconds % 60L

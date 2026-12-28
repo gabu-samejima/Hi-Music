@@ -22,6 +22,11 @@ import uk.co.caprica.vlcj.factory.MediaPlayerFactory
 import uk.co.caprica.vlcj.player.base.MediaPlayer
 import uk.co.caprica.vlcj.player.base.MediaPlayerEventAdapter
 
+enum class QueueModeToggle {
+    Shuffle,
+    Repeat
+}
+
 /**
  * Desktop [PlayerController] backed by Innertube/NewPipeExtractor stream resolution
  * and VLCJ (`libvlc`) audio playback.
@@ -32,6 +37,12 @@ class DesktopPlayerController(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _state = MutableStateFlow(PlaybackState())
     override val state: StateFlow<PlaybackState> = _state.asStateFlow()
+
+    private val _shuffleEnabled = MutableStateFlow(false)
+    val shuffleEnabled: StateFlow<Boolean> = _shuffleEnabled.asStateFlow()
+
+    private val _repeatEnabled = MutableStateFlow(false)
+    val repeatEnabled: StateFlow<Boolean> = _repeatEnabled.asStateFlow()
 
     private var playJob: Job? = null
     private var factory: MediaPlayerFactory? = null
@@ -165,12 +176,26 @@ class DesktopPlayerController(
         _state.update { it.copy(positionMs = positionMs) }
     }
 
+    fun toggleQueueMode(toggle: QueueModeToggle) {
+        when (toggle) {
+            QueueModeToggle.Shuffle -> _shuffleEnabled.update { !it }
+            QueueModeToggle.Repeat -> _repeatEnabled.update { !it }
+        }
+    }
+
     override fun next() {
         val current = _state.value
         if (current.queue.isEmpty()) return
+        if (_shuffleEnabled.value && current.queue.size > 1) {
+            val nextIndex = (current.queue.indices - current.currentIndex).random()
+            playQueue(current.queue, nextIndex)
+            return
+        }
         val nextIndex = current.currentIndex + 1
         if (nextIndex < current.queue.size) {
             playQueue(current.queue, nextIndex)
+        } else if (_repeatEnabled.value) {
+            playQueue(current.queue, 0)
         } else {
             stop()
         }
